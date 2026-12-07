@@ -963,4 +963,188 @@ function update(dt) {
         player.hatLevel = Math.min(3, player.hatLevel + 1);
         player.bulletLevel = Math.min(5, player.bulletLevel + 1);
         coins += 30;
-        addText(p.x, p
+        addText(p.x, p.y, "SANTA HAT UP!", "#ef4444");
+      } else if (p.type === "bullet_up") {
+        player.bulletLevel = Math.min(5, player.bulletLevel + 1);
+        coins += 25;
+        addText(p.x, p.y, "BULLET UP!", "#67e8f9");
+      } else if (p.type === "coin") {
+        const bonus = 30 * wave;
+        coins += bonus;
+        addText(p.x, p.y, "+" + bonus + " COIN", "#facc15");
+      } else {
+        player.weaponLevel = Math.min(4, player.weaponLevel + 1);
+        coins += 25;
+        addText(p.x, p.y, "WEAPON UP!", "#34d399");
+      }
+      updateHUD(); pickups.splice(i, 1);
+    } else if (p.y > H + 25) pickups.splice(i, 1);
+  }
+  for (let i = particles.length - 1; i >= 0; i--) { particles[i].x += particles[i].vx * dt; particles[i].y += particles[i].vy * dt; particles[i].life -= dt; if (particles[i].life <= 0) particles.splice(i, 1); }
+  for (let i = floatingTexts.length - 1; i >= 0; i--) { floatingTexts[i].y -= 66 * dt; floatingTexts[i].life -= dt; if (floatingTexts[i].life <= 0) floatingTexts.splice(i, 1); }
+}
+
+function drawEnemyShip(e) {
+  if (e.ship === "ghost" && drawSprite("enemy_ghost", e.x, e.y, e.r * 2.3, 0, false)) return;
+  ctx.save();
+  ctx.translate(e.x, e.y);
+  const bodyColor = e.hitFlash > 0 ? "#ffffff" : e.color;
+  if (e.ship === "destroyer") {
+    ctx.fillStyle = "#1e293b";
+    ctx.beginPath(); ctx.moveTo(0, 24); ctx.lineTo(25, -10); ctx.lineTo(14, -22); ctx.lineTo(-14, -22); ctx.lineTo(-25, -10); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = bodyColor; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath(); ctx.moveTo(0, 18); ctx.lineTo(10, -10); ctx.lineTo(-10, -10); ctx.closePath(); ctx.fill();
+  } else if (e.ship === "turret") {
+    ctx.fillStyle = "#312e81";
+    ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = bodyColor; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath(); ctx.arc(0, 2, 7, 0, Math.PI * 2); ctx.fill();
+  } else if (e.ship === "interceptor") {
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath(); ctx.moveTo(0, 20); ctx.lineTo(20, -12); ctx.lineTo(0, -4); ctx.lineTo(-20, -12); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = bodyColor; ctx.lineWidth = 2.2; ctx.stroke();
+  } else {
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath(); ctx.moveTo(0, 17); ctx.lineTo(15, -12); ctx.lineTo(0, -5); ctx.lineTo(-15, -12); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawPlayerShip() {
+  const upgraded = player.hatLevel > 0 || player.superPowerTimer > 0 || player.weaponLevel >= 3;
+  ctx.save();
+  ctx.translate(player.x, player.y);
+
+  if (player.superPowerTimer > 0 || player.hatLevel > 0) {
+    ctx.strokeStyle = player.superPowerTimer > 0 ? "rgba(56, 189, 248, 0.72)" : "rgba(250, 204, 21, 0.55)";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 29, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Twin side pods when upgraded via hat.json / power.json / high weapon level
+  if (upgraded) {
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(-26, -4, 6, 16);
+    ctx.fillRect(20, -4, 6, 16);
+  }
+
+  // Red spaceship fuselage & swept wings
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.moveTo(0, -28);
+  ctx.lineTo(24, 14);
+  ctx.lineTo(9, 10);
+  ctx.lineTo(6, 18);
+  ctx.lineTo(-6, 18);
+  ctx.lineTo(-9, 10);
+  ctx.lineTo(-24, 14);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = upgraded ? "#facc15" : "#fca5a5";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Cockpit canopy
+  ctx.fillStyle = "#38bdf8";
+  ctx.beginPath();
+  ctx.moveTo(0, -12);
+  ctx.lineTo(5, 3);
+  ctx.lineTo(-5, 3);
+  ctx.closePath();
+  ctx.fill();
+
+  // Santa hat crown when hat.json is claimed
+  if (player.hatLevel > 0) {
+    if (!drawSprite("hat", 0, -24, 24, 0, false)) {
+      ctx.fillStyle = "#ef4444";
+      ctx.beginPath(); ctx.moveTo(-11, -18); ctx.lineTo(0, -34); ctx.lineTo(11, -18); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(-12, -20, 24, 4);
+      ctx.beginPath(); ctx.arc(12, -21, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function draw() {
+  ctx.save();
+  if (shakeTimer > 0) ctx.translate((Math.random() - 0.5) * shakeMag * 2, (Math.random() - 0.5) * shakeMag * 2);
+  ctx.drawImage(bgCanvas, 0, 0, W, H);
+  ctx.fillStyle = "rgba(226,232,240,0.45)";
+  for (let i = 0; i < stars.length; i++) {
+    const s = stars[i];
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (let i = 0; i < snowFlakes.length; i++) {
+    const fl = snowFlakes[i];
+    if (!drawSprite(fl.kind, fl.x, fl.y, fl.size, 0, false)) {
+      ctx.fillStyle = "rgba(241, 245, 249, 0.75)";
+      ctx.beginPath(); ctx.arc(fl.x, fl.y, fl.size * 0.14, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  for (let i = 0; i < telegraphs.length; i++) {
+    const t = telegraphs[i];
+    ctx.save(); ctx.strokeStyle = t.color; ctx.globalAlpha = Math.max(0.1, t.life / t.maxLife);
+    ctx.setLineDash([7, 5]); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(t.x, t.y, t.r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  for (let i = 0; i < pickups.length; i++) {
+    const p = pickups[i];
+    drawSprite(p.type, p.x, p.y, 38, 0, true);
+  }
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i];
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x - b.w * 0.5, b.y - b.h * 0.5, b.w, b.h);
+  }
+  for (let i = 0; i < enemies.length; i++) {
+    drawEnemyShip(enemies[i]);
+  }
+  if (boss) {
+    if (activeBossReady && activeBossCanvas && activeBossCanvas.width > 0 && activeBossCanvas.height > 0) {
+      ctx.drawImage(activeBossCanvas, boss.x - boss.r * 1.25, boss.y - boss.r * 1.25, boss.r * 2.5, boss.r * 2.5);
+    } else {
+      ctx.fillStyle = boss.hitFlash > 0 ? "#fff" : "#dc2626";
+      ctx.strokeStyle = "#facc15"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(boss.x, boss.y, boss.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
+  for (let i = 0; i < enemyBullets.length; i++) {
+    const eb = enemyBullets[i];
+    ctx.fillStyle = eb.color; ctx.beginPath(); ctx.arc(eb.x, eb.y, eb.r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (let i = 0; i < particles.length; i++) {
+    const pt = particles[i];
+    ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+    ctx.fillStyle = pt.color; ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1; ctx.font = "900 11px system-ui, sans-serif"; ctx.textAlign = "center";
+  for (let i = 0; i < floatingTexts.length; i++) {
+    const ft = floatingTexts[i];
+    ctx.globalAlpha = Math.max(0, ft.life / 0.65);
+    ctx.fillStyle = ft.color; ctx.fillText(ft.text, ft.x, ft.y);
+  }
+  ctx.globalAlpha = 1;
+  if (running && !(player.invuln > 0 && Math.floor(simTime * 15) % 2 === 0)) {
+    drawPlayerShip();
+  }
+  ctx.restore();
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(Math.max((now - last) * 0.001, 0.001), 0.05);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
