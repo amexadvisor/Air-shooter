@@ -162,7 +162,15 @@ const SFX = (() => {
     const c = ensureContext();
     try {
       const r = await fetch("./soundtrack.mp3");
-      if (r.ok) { hasTrack = true; bgAudio.src = "./soundtrack.mp3"; if (c) { const b = await c.decodeAudioData(await r.arrayBuffer()); trackNorm = Math.max(0.5, Math.min(2.0, 0.16 / calcRms(b))); } }
+      if (r.ok && (r.headers.get("content-type") || "").includes("audio") || (r.ok && r.size > 500)) {
+        hasTrack = true;
+        bgAudio.src = "./soundtrack.mp3";
+        bgAudio.load();
+        if (c) {
+          const b = await c.decodeAudioData(await r.arrayBuffer());
+          trackNorm = Math.max(0.5, Math.min(2.0, 0.16 / calcRms(b)));
+        }
+      }
     } catch (_) {}
     try {
       const r = await fetch("./alert.mp3");
@@ -194,9 +202,34 @@ const SFX = (() => {
     osc.connect(g).connect(actx.destination); osc.start(now); osc.stop(now + 0.22); synthStep++;
   }
   function startMusic() {
-    if (muted) return; ensureContext(); detectFilesOnce(); vols();
-    if (hasTrack) { bgAudio.currentTime = 0; bgAudio.play().catch(() => {}); if (synthTimer) { clearInterval(synthTimer); synthTimer = null; } }
-    else if (!synthTimer) { synthStepFn(); synthTimer = setInterval(synthStepFn, 220); }
+    if (muted) return;
+    ensureContext();
+    detectFilesOnce();
+    vols();
+    if (hasTrack) {
+      if (synthTimer) { clearInterval(synthTimer); synthTimer = null; }
+      if (bgAudio.paused) {
+        const p = bgAudio.play();
+        if (p && typeof p.catch === "function") {
+          p.catch(() => {
+            if (!synthTimer) { synthStepFn(); synthTimer = setInterval(synthStepFn, 220); }
+          });
+        }
+      }
+    } else if (!synthTimer) {
+      synthStepFn();
+      synthTimer = setInterval(synthStepFn, 220);
+    }
+  }
+  function resumeIfNeeded(isPlaying) {
+    if (muted || !isPlaying) return;
+    ensureContext();
+    if (hasTrack && bgAudio.paused) {
+      bgAudio.play().catch(() => {});
+    } else if (!hasTrack && !synthTimer) {
+      synthStepFn();
+      synthTimer = setInterval(synthStepFn, 220);
+    }
   }
   function stopMusic() { bgAudio.pause(); if (synthTimer) { clearInterval(synthTimer); synthTimer = null; } }
   function stopBossAlarm() {
@@ -229,7 +262,7 @@ const SFX = (() => {
     const ng = c.createGain(); ng.gain.setValueAtTime((big ? 0.34 : 0.2) * s, now); ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
     src.connect(flt).connect(ng).connect(c.destination); src.start(now); src.stop(now + dur);
   }
-  function playBossAlarm(maxDurationMs = 1750) {
+  function playBossAlarm(maxDurationMs = 1650) {
     stopBossAlarm();
     if (muted) return;
     const c = ensureContext(); if (!c) return;
@@ -271,7 +304,7 @@ const SFX = (() => {
   testAlarmBtn.addEventListener("click", () => { ensureContext(); detectFilesOnce(); playBossAlarm(1600); });
   testShootBtn.addEventListener("click", () => { ensureContext(); playShoot(true); });
   syncSliders();
-  return { ensureContext, detectFilesOnce, startMusic, stopMusic, playShoot, playExplosion, playBossAlarm, stopBossAlarm, playPickup, toggleMute };
+  return { ensureContext, detectFilesOnce, startMusic, resumeIfNeeded, stopMusic, playShoot, playExplosion, playBossAlarm, stopBossAlarm, playPickup, toggleMute };
 })();
 audioBtn.addEventListener("click", () => SFX.toggleMute(running));
 soundCfgBtn.addEventListener("click", () => { SFX.ensureContext(); SFX.detectFilesOnce(); soundModal.classList.add("open"); });
@@ -279,7 +312,7 @@ closeSoundBtn.addEventListener("click", () => soundModal.classList.remove("open"
 soundModal.addEventListener("click", e => { if (e.target === soundModal) soundModal.classList.remove("open"); });
 
 const spriteHost = document.createElement("div");
-spriteHost.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:96px;height:96px;pointer-events:none;opacity:0.01;";
+spriteHost.style.cssText = "position:fixed;left:-200px;top:-200px;width:96px;height:96px;pointer-events:none;opacity:0.001;overflow:hidden;";
 document.body.appendChild(spriteHost);
 
 const lottieSprites = {};
@@ -291,8 +324,10 @@ async function fetchLottieData(candidatePaths) {
     try {
       const res = await fetch(p);
       if (!res.ok) continue;
-      const data = await res.json();
-      if (data && (data.layers || data.v || data.assets)) {
+      const text = await res.text();
+      if (!text || text.trim().startsWith("<")) continue;
+      const data = JSON.parse(text);
+      if (data && (Array.isArray(data.layers) || Array.isArray(data.assets) || data.v)) {
         jsonCache.set(p, data);
         return data;
       }
@@ -301,31 +336,59 @@ async function fetchLottieData(candidatePaths) {
   return null;
 }
 
+function mountLottieAnimation(containerBox, data, onReady) {
+  const anim = window.lottie.loadAnimation({
+    container: containerBox,
+    renderer: "canvas",
+    loop: true,
+    autoplay: true,
+    animationData: data
+  });
+  const check = () => {
+    const c = containerBox.querySelector("canvas");
+    if (c && c.width > 0 && c.height > 0) {
+      onReady(anim, c);
+      return true;
+    }
+    return false;
+  };
+  anim.addEventListener("DOMLoaded", check);
+  anim.addEventListener("config_ready", check);
+  return anim;
+}
+
 async function initLottieSprite(key, candidatePaths) {
   if (!window.lottie) return;
-  const data = await fetchLottieData(candidatePaths);
-  if (!data) return;
   const box = document.createElement("div");
   box.style.cssText = "width:96px;height:96px;";
   spriteHost.appendChild(box);
-  try {
-    const anim = window.lottie.loadAnimation({
-      container: box,
-      renderer: "canvas",
-      loop: true,
-      autoplay: true,
-      animationData: data
-    });
-    const sp = { anim, canvas: null, ready: false };
-    anim.addEventListener("DOMLoaded", () => {
-      const c = box.querySelector("canvas");
-      if (c && c.width > 0 && c.height > 0) {
-        sp.canvas = c;
+  const sp = { anim: null, canvas: null, ready: false, paths: candidatePaths, box, loading: true };
+  lottieSprites[key] = sp;
+
+  const data = await fetchLottieData(candidatePaths);
+  sp.loading = false;
+  if (!data) return;
+
+  sp.anim = mountLottieAnimation(box, data, (anim, c) => {
+    sp.anim = anim;
+    sp.canvas = c;
+    sp.ready = true;
+  });
+}
+
+function retrySpritesIfNeeded() {
+  for (const key of Object.keys(lottieSprites)) {
+    const sp = lottieSprites[key];
+    if (sp && !sp.ready && !sp.loading) {
+      if (sp.canvas && sp.canvas.width > 0 && sp.canvas.height > 0) {
         sp.ready = true;
+      } else if (sp.anim) {
+        try { sp.anim.play(); } catch (_) {}
+      } else {
+        initLottieSprite(key, sp.paths);
       }
-    }, { once: true });
-    lottieSprites[key] = sp;
-  } catch (_) {}
+    }
+  }
 }
 
 initLottieSprite("enemy_ghost", ["./ghost.json", "./emoji_assets/ghost.json"]);
@@ -336,7 +399,11 @@ initLottieSprite("superpower", ["./power.json", "./emoji_assets/power.json"]);
 
 function drawSprite(key, x, y, size, rot = 0) {
   const ls = lottieSprites[key];
-  if (!ls || !ls.ready || !ls.canvas) return false;
+  if (!ls) return false;
+  if (!ls.ready && ls.canvas && ls.canvas.width > 0 && ls.canvas.height > 0) {
+    ls.ready = true;
+  }
+  if (!ls.ready || !ls.canvas) return false;
   if (rot) {
     ctx.save();
     ctx.translate(x, y);
@@ -351,7 +418,7 @@ function drawSprite(key, x, y, size, rot = 0) {
 
 let activeBossAnim = null, activeBossCanvas = null, activeBossReady = false;
 const bossHost = document.createElement("div");
-bossHost.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:128px;height:128px;pointer-events:none;opacity:0.01;";
+bossHost.style.cssText = "position:fixed;left:-200px;top:-200px;width:128px;height:128px;pointer-events:none;opacity:0.001;overflow:hidden;";
 document.body.appendChild(bossHost);
 
 async function loadBossLottie(candidatePaths) {
@@ -362,22 +429,11 @@ async function loadBossLottie(candidatePaths) {
   if (!candidatePaths || !window.lottie) return;
   const data = await fetchLottieData(candidatePaths);
   if (!data) return;
-  try {
-    activeBossAnim = window.lottie.loadAnimation({
-      container: bossHost,
-      renderer: "canvas",
-      loop: true,
-      autoplay: true,
-      animationData: data
-    });
-    activeBossAnim.addEventListener("DOMLoaded", () => {
-      const c = bossHost.querySelector("canvas");
-      if (c && c.width > 0 && c.height > 0) {
-        activeBossCanvas = c;
-        activeBossReady = true;
-      }
-    }, { once: true });
-  } catch (_) {}
+  activeBossAnim = mountLottieAnimation(bossHost, data, (anim, c) => {
+    activeBossAnim = anim;
+    activeBossCanvas = c;
+    activeBossReady = true;
+  });
 }
 
 const MAX_BULLETS = 60, MAX_ENEMY_BULLETS = 100, MAX_PARTICLES = 50, MAX_ENEMIES = 12;
@@ -422,8 +478,19 @@ let bullets = [], enemyBullets = [], telegraphs = [], enemies = [], particles = 
 const stars = Array.from({ length: 32 }, () => ({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.4 + 0.7, v: Math.random() * 110 + 55 }));
 
 let dragging = false, offX = 0, offY = 0;
-function startDrag(x, y) { if (!running) return; SFX.ensureContext(); dragging = true; offX = player.x - x; offY = player.y - y; }
-function moveDrag(x, y) { if (!dragging || !running) return; player.targetX = Math.max(28, Math.min(W - 28, x + offX)); player.targetY = Math.max(95, Math.min(H - 42, y + offY)); }
+function startDrag(x, y) {
+  if (!running) return;
+  SFX.resumeIfNeeded(true);
+  retrySpritesIfNeeded();
+  dragging = true;
+  offX = player.x - x;
+  offY = player.y - y;
+}
+function moveDrag(x, y) {
+  if (!dragging || !running) return;
+  player.targetX = Math.max(28, Math.min(W - 28, x + offX));
+  player.targetY = Math.max(95, Math.min(H - 42, y + offY));
+}
 canvas.addEventListener("touchstart", e => startDrag(e.touches[0].clientX, e.touches[0].clientY), { passive: false });
 canvas.addEventListener("touchmove", e => { e.preventDefault(); moveDrag(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
 canvas.addEventListener("touchend", () => dragging = false);
@@ -440,7 +507,7 @@ function hideHazard() {
   hazardStrip.classList.remove("show");
   SFX.stopBossAlarm();
 }
-function showHazard(t, durationMs = 1750) {
+function showHazard(t, durationMs = 1650) {
   hazardStrip.textContent = "▲ " + t + " ▲";
   hazardStrip.classList.add("show");
   clearTimeout(hazardTimeout);
@@ -571,7 +638,11 @@ function rollPickupType() {
 }
 
 function resetGame() {
-  SFX.ensureContext(); SFX.startMusic(); SFX.stopBossAlarm(); hideHazard();
+  retrySpritesIfNeeded();
+  SFX.ensureContext();
+  SFX.stopBossAlarm();
+  hideHazard();
+  SFX.startMusic();
   wave = 1; coins = 0; empCharge = 0; comboCount = 1; comboTimer = 0;
   enemiesKilledInWave = 0; enemiesNeededForBoss = 12; bossSpawned = false; bossPendingTimer = 0; escortSpawnTimer = 0; boss = null;
   fireAccum = 0; squadronAccum = 0; shakeTimer = 0; shakeMag = 0; bossBarWrap.style.display = "none"; powerBarWrap.style.display = "none";
@@ -646,7 +717,7 @@ function update(dt) {
           SFX.playExplosion(false); spawnExplosion(e.x, e.y, e.color, 8);
           const g = 6 * wave * Math.max(1, Math.floor(comboCount * 0.5));
           coins += g; enemiesKilledInWave++; addEmp(8); addText(e.x, e.y, "+" + g);
-          if (Math.random() < 0.18) pickups.push({ x: e.x, y: e.y, type: rollPickupType(), vy: 150 });
+          if (Math.random() < 0.24) pickups.push({ x: e.x, y: e.y, type: rollPickupType(), vy: 150 });
           enemies.splice(i, 1); hit = true; updateHUD();
           if (!bossSpawned && enemiesKilledInWave >= enemiesNeededForBoss) queueBoss();
           break;
